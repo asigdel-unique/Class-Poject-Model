@@ -370,7 +370,7 @@ def fit_electrode_models(concs_nM, peaks_nA):
     try:
         popt, pcov = curve_fit(fit_langmuir_linear, concs_nM, peaks_nA,
                                p0=[6.0, 100.0, 0.001],
-                               bounds=([0, 1, -0.1], [100, 5000, 1.0]))
+                               bounds=([0, 1, 0], [100, 5000, 1.0]))
         y_pred = fit_langmuir_linear(concs_nM, *popt)
         rss = np.sum((peaks_nA - y_pred)**2)
         perr = np.sqrt(np.diag(pcov))
@@ -598,9 +598,15 @@ def run_electrode_checks(models, concs_nM, peaks_nA):
 # PLOTTING
 # =====================================================================
 
+D1_BMAX_NM = 1600.0  # D1 receptor density in nM (striatum)
+D2_BMAX_NM = 80.0    # D2 receptor density in nM (striatum)
+
+
 def plot_pattern(t, y, pattern, params, save_dir):
-    """Plot Ca, R, DA_e, D1 and D2 occupancy for one stimulation pattern."""
+    """Plot Ca, R, DA_e, D1 and D2 bound receptor (nM) with separate y-axes."""
     Ca, R, DA_e, D2_occ, D1_occ = y[0], y[1], y[2], y[3], y[4]
+    D1_bound_nM = D1_occ * D1_BMAX_NM
+    D2_bound_nM = D2_occ * D2_BMAX_NM
 
     fig, axes = plt.subplots(5, 1, figsize=(12, 14), sharex=True)
     fig.suptitle(f'Stage A: {PATTERN_LABELS[pattern]}', fontsize=18,
@@ -624,21 +630,20 @@ def plot_pattern(t, y, pattern, params, save_dir):
     ax.set_title('Extracellular Dopamine')
 
     ax = axes[3]
-    ax.plot(t, D1_occ, color='#c62828', lw=2, label='D1')
-    ax.set_ylabel('D1 occupancy')
-    ax.set_title('D1 Receptor Occupancy')
-    ax.set_ylim(-0.05, 1.05)
+    ax.plot(t, D1_bound_nM, color='#c62828', lw=2, label='D1')
+    ax.set_ylabel('D1 bound (nM)')
+    ax.set_title(f'D1 Receptor Bound (Bmax = {D1_BMAX_NM:.0f} nM)')
+    ax.set_ylim(bottom=0)
     ax.legend()
 
     ax = axes[4]
-    ax.plot(t, D2_occ, color='#6a1b9a', lw=2, label='D2')
-    ax.set_ylabel('D2 occupancy')
-    ax.set_title('D2 Receptor Occupancy')
-    ax.set_ylim(-0.05, 1.05)
+    ax.plot(t, D2_bound_nM, color='#6a1b9a', lw=2, label='D2')
+    ax.set_ylabel('D2 bound (nM)')
+    ax.set_title(f'D2 Receptor Bound (Bmax = {D2_BMAX_NM:.0f} nM)')
+    ax.set_ylim(bottom=0)
     ax.set_xlabel('Time (s)')
     ax.legend()
 
-    # Mark spike times
     spikes = make_spike_times(pattern)
     for ax in axes:
         for sp in spikes:
@@ -648,6 +653,36 @@ def plot_pattern(t, y, pattern, params, save_dir):
     fname = f'fig_pattern_{pattern}.png'
     fig.savefig(os.path.join(save_dir, fname), dpi=150, bbox_inches='tight')
     plt.close(fig)
+
+    # Also save 3-panel version (Ca, R, DA_e only)
+    fig3, axes3 = plt.subplots(3, 1, figsize=(12, 9), sharex=True)
+    fig3.suptitle(f'Stage A: {PATTERN_LABELS[pattern]}', fontsize=18,
+                  fontweight='bold', color='#1a237e')
+
+    axes3[0].plot(t, Ca, color='#1565c0', lw=2)
+    axes3[0].set_ylabel('Ca (uM)')
+    axes3[0].set_title('Presynaptic Ca2+')
+    axes3[0].axhline(params['Ca_rest'], color='gray', ls=':', lw=1, alpha=0.5)
+
+    axes3[1].plot(t, R, color='#2e7d32', lw=2)
+    axes3[1].set_ylabel('R (fraction)')
+    axes3[1].set_title('Releasable Pool Fraction')
+    axes3[1].set_ylim(-0.05, 1.05)
+
+    axes3[2].plot(t, DA_e, color='#e65100', lw=2)
+    axes3[2].set_ylabel('[DA]_e (uM)')
+    axes3[2].set_title('Extracellular Dopamine')
+    axes3[2].set_xlabel('Time (s)')
+
+    for ax3 in axes3:
+        for sp in spikes:
+            ax3.axvline(sp, color='red', ls=':', lw=0.5, alpha=0.3)
+
+    plt.tight_layout(rect=[0, 0, 1, 0.96])
+    fname3 = f'fig_pattern_{pattern}_3panel.png'
+    fig3.savefig(os.path.join(save_dir, fname3), dpi=150, bbox_inches='tight')
+    plt.close(fig3)
+
     return fname
 
 
@@ -712,8 +747,8 @@ def plot_old_vs_new(params, save_dir):
 
 def plot_electrode_fits(concs_nM, peaks_nA, models, save_dir):
     """Figure 4: Electrode calibration fits with table."""
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(16, 7),
-                                    gridspec_kw={'width_ratios': [1.2, 1]})
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(18, 7),
+                                    gridspec_kw={'width_ratios': [1, 1.3]})
     fig.suptitle('Stage B: Electrode Calibration Fits', fontsize=18,
                  fontweight='bold', color='#1a237e')
 
@@ -736,7 +771,7 @@ def plot_electrode_fits(concs_nM, peaks_nA, models, save_dir):
     headers = ['Model', 'R2', 'RMSE', 'AICc', 'Params']
     rows = []
     for name, m in models.items():
-        aicc_str = f"{m['aicc']:.1f}" if np.isfinite(m['aicc']) else "undef (k>=n-1)"
+        aicc_str = f"{m['aicc']:.1f}" if np.isfinite(m['aicc']) else "undefined\n(n-k-1 = 0)"
         param_str = ', '.join([f'{p:.3g}+/-{e:.2g}'
                                for p, e in zip(m['popt'], m['perr'])])
         rows.append([m['label'], f"{m['r2']:.4f}", f"{m['rmse']:.3f}",
@@ -744,10 +779,10 @@ def plot_electrode_fits(concs_nM, peaks_nA, models, save_dir):
 
     table = ax2.table(cellText=rows, colLabels=headers,
                       cellLoc='center', loc='center',
-                      colWidths=[0.18, 0.1, 0.1, 0.15, 0.47])
+                      colWidths=[0.16, 0.08, 0.08, 0.16, 0.52])
     table.auto_set_font_size(False)
-    table.set_fontsize(10)
-    table.scale(1, 1.8)
+    table.set_fontsize(9)
+    table.scale(1, 2.0)
     for (row, col), cell in table.get_celld().items():
         if row == 0:
             cell.set_facecolor('#1B2A4A')
@@ -763,8 +798,32 @@ def plot_electrode_fits(concs_nM, peaks_nA, models, save_dir):
     return fname
 
 
+def compute_time_to_5pct(t, signal):
+    """Time from peak for signal to drop to 5% of peak."""
+    peak_idx = np.argmax(signal)
+    peak_val = signal[peak_idx]
+    if peak_val < 1e-15:
+        return np.inf
+    threshold = peak_val * 0.05
+    after = signal[peak_idx:]
+    t_after = t[peak_idx:]
+    idx = np.where(after <= threshold)[0]
+    if len(idx) == 0:
+        return np.inf
+    return t_after[idx[0]] - t[peak_idx]
+
+
+def compute_auc(t, signal):
+    """Area under the DA_e curve (trapezoidal)."""
+    return np.trapezoid(signal, t)
+
+
 def plot_sensitivity(params, save_dir):
-    """Figure 5: Sensitivity of peak DA_e and half-life to key parameters."""
+    """Sensitivity analysis on 20 Hz / 1 s train.
+
+    Metrics: peak DA_e, time to return to 5% of peak, total DA (AUC).
+    Y-axes show % change from baseline.
+    """
     vary_params = {
         'Vmax':   ('Vmax (uM/s)', params['Vmax']),
         'tau_Ca': ('tau_Ca (s)', params['tau_Ca']),
@@ -773,10 +832,17 @@ def plot_sensitivity(params, save_dir):
     }
 
     fractions = np.linspace(0.5, 1.5, 9)
-    spikes_1 = make_spike_times('single')
+    spikes_20 = make_spike_times('20Hz_1s')
+    t_end_20 = 3.0
 
-    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-    fig.suptitle('Sensitivity Analysis: Single Pulse', fontsize=18,
+    t_base, y_base = simulate_biology(spikes_20, params, t_end_20)
+    da_base = y_base[2]
+    base_peak = np.max(da_base)
+    base_t5 = compute_time_to_5pct(t_base, da_base)
+    base_auc = compute_auc(t_base, da_base)
+
+    fig, axes = plt.subplots(2, 2, figsize=(14, 11))
+    fig.suptitle('Sensitivity Analysis: 20 Hz / 1 s Train', fontsize=18,
                  fontweight='bold', color='#1a237e')
 
     for idx, (pname, (label, base_val)) in enumerate(vary_params.items()):
@@ -784,43 +850,228 @@ def plot_sensitivity(params, save_dir):
         ax = axes[r, c]
 
         peaks = []
-        halflives = []
+        t5s = []
+        aucs = []
         values = base_val * fractions
 
         for val in values:
             p_mod = params.copy()
             p_mod[pname] = val
-            # Recalibrate DAp_max if n_hill or dCa changes
             if pname in ('n_hill', 'dCa', 'K_Ca'):
                 ca_pk = p_mod['Ca_rest'] + p_mod['dCa']
                 p_single = p_mod['Pmax'] * ca_pk**p_mod['n_hill'] / (
                     ca_pk**p_mod['n_hill'] + p_mod['K_Ca']**p_mod['n_hill'])
                 if p_single > 0:
                     p_mod['DAp_max'] = 0.15 / p_single
-            t_s, y_s = simulate_biology(spikes_1, p_mod, t_end=0.5)
+            t_s, y_s = simulate_biology(spikes_20, p_mod, t_end_20)
             da_s = y_s[2]
             peaks.append(np.max(da_s))
-            halflives.append(compute_half_life(t_s, da_s) * 1000)
+            t5s.append(compute_time_to_5pct(t_s, da_s))
+            aucs.append(compute_auc(t_s, da_s))
 
-        ax.plot(values, peaks, 'o-', color='#1565c0', lw=2, ms=6, label='Peak DA_e (uM)')
+        pct_peak = [(v / base_peak - 1) * 100 for v in peaks]
+        pct_t5 = [(v / base_t5 - 1) * 100 if np.isfinite(v) and np.isfinite(base_t5) else 0
+                   for v in t5s]
+        pct_auc = [(v / base_auc - 1) * 100 for v in aucs]
+
+        ax.plot(values, pct_peak, 'o-', color='#1565c0', lw=2, ms=6, label='Peak DA_e')
+        ax.plot(values, pct_t5, 's--', color='#c62828', lw=2, ms=6, label='Time to 5%')
+        ax.plot(values, pct_auc, '^-.', color='#2e7d32', lw=2, ms=6, label='AUC')
         ax.set_xlabel(label, fontsize=13)
-        ax.set_ylabel('Peak DA_e (uM)', color='#1565c0', fontsize=12)
-        ax.tick_params(axis='y', labelcolor='#1565c0')
+        ax.set_ylabel('% change from baseline', fontsize=12)
+        ax.axhline(0, color='gray', ls='-', lw=0.8, alpha=0.5)
         ax.axvline(base_val, color='gray', ls=':', lw=1.5, alpha=0.5)
-
-        ax2 = ax.twinx()
-        ax2.plot(values, halflives, 's--', color='#c62828', lw=2, ms=6,
-                 label='Half-life (ms)')
-        ax2.set_ylabel('Half-life (ms)', color='#c62828', fontsize=12)
-        ax2.tick_params(axis='y', labelcolor='#c62828')
-
-        lines1, labels1 = ax.get_legend_handles_labels()
-        lines2, labels2 = ax2.get_legend_handles_labels()
-        ax.legend(lines1 + lines2, labels1 + labels2, fontsize=10, loc='best')
+        ax.legend(fontsize=10, loc='best')
         ax.set_title(f'Vary {label}', fontweight='bold')
 
     plt.tight_layout(rect=[0, 0, 1, 0.95])
     fname = 'fig_sensitivity.png'
+    fig.savefig(os.path.join(save_dir, fname), dpi=150, bbox_inches='tight')
+    plt.close(fig)
+    return fname
+
+
+# =====================================================================
+# NEW FIGURES (v2.1)
+# =====================================================================
+
+def plot_swv_prediction(params, langmuir_popt, save_dir):
+    """Bar chart: predicted SWV current for each stimulation pattern.
+
+    Averages DA_e over one SWV scan window, converts via Langmuir.
+    Horizontal line at detection limit (3x PBS baseline noise).
+    """
+    patterns = ['single', 'tonic_5Hz_2s', 'burst_5at20Hz', '20Hz_1s']
+    labels = [PATTERN_LABELS[p] for p in patterns]
+
+    n_steps = params['swv_potential_range'] / params['swv_step_size']
+    scan_duration = n_steps / params['swv_frequency']
+
+    currents = []
+    for pat in patterns:
+        spikes = make_spike_times(pat)
+        t_end = pattern_t_end(pat)
+        t, y = simulate_biology(spikes, params, t_end)
+        DA_e = y[2]
+        dt = np.median(np.diff(t))
+        window_pts = max(1, int(scan_duration / dt))
+
+        # Average DA_e over one scan window centered on peak
+        peak_idx = np.argmax(DA_e)
+        i_start = max(0, peak_idx - window_pts // 2)
+        i_end = min(len(DA_e), i_start + window_pts)
+        avg_DA_uM = np.mean(DA_e[i_start:i_end])
+        avg_DA_nM = avg_DA_uM * 1000.0
+        current_nA = fit_langmuir(avg_DA_nM, *langmuir_popt)
+        currents.append(current_nA)
+
+    # Detection limit from PBS data
+    det_limit_nA = None
+    det_limit_label = None
+    try:
+        pbs_path = os.path.join(SWV_DATA_DIR, SWV_FILES[0])
+        _, i_pbs = load_swv_file(pbs_path)
+        noise_std = np.std(i_pbs) * 1e9
+        det_limit_nA = 3.0 * noise_std
+        det_limit_label = f'Detection limit (3*noise = {det_limit_nA:.3f} nA)'
+    except Exception:
+        det_limit_nA = 0.05
+        det_limit_label = 'Detection limit (assumed 0.05 nA)'
+
+    fig, ax = plt.subplots(figsize=(10, 6))
+    colors = ['#1565c0', '#2e7d32', '#e65100', '#c62828']
+    bars = ax.bar(labels, currents, color=colors, edgecolor='black', lw=1.2, width=0.6)
+    ax.axhline(det_limit_nA, color='gray', ls='--', lw=2, label=det_limit_label)
+    ax.set_ylabel('Predicted SWV Current (nA)', fontsize=14)
+    ax.set_title('SWV Signal Prediction by Stimulation Pattern', fontsize=16,
+                 fontweight='bold', color='#1a237e')
+    ax.legend(fontsize=11)
+    ax.set_ylim(bottom=0)
+
+    for bar, val in zip(bars, currents):
+        ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.002,
+                f'{val:.4f} nA', ha='center', va='bottom', fontsize=10, fontweight='bold')
+
+    plt.tight_layout()
+    fname = 'fig_swv_prediction.png'
+    fig.savefig(os.path.join(save_dir, fname), dpi=150, bbox_inches='tight')
+    plt.close(fig)
+    return fname
+
+
+def plot_cocaine(params, save_dir):
+    """Cocaine effect: burst pattern with Km = 0.2, 0.6, 1.0 uM.
+
+    DAT inhibition increases effective Km.
+    """
+    km_values = [0.2, 0.6, 1.0]
+    spikes = make_spike_times('burst_5at20Hz')
+    t_end = 2.0
+
+    fig, ax = plt.subplots(figsize=(10, 6))
+    colors = ['#1565c0', '#FF9800', '#c62828']
+
+    for km, color in zip(km_values, colors):
+        p_mod = params.copy()
+        p_mod['Km'] = km
+        t, y = simulate_biology(spikes, p_mod, t_end)
+        label = f'Km = {km} uM'
+        if km == 0.2:
+            label += ' (control)'
+        elif km == 0.6:
+            label += ' (low cocaine)'
+        else:
+            label += ' (high cocaine)'
+        ax.plot(t, y[2], color=color, lw=2.5, label=label)
+
+    for sp in spikes:
+        ax.axvline(sp, color='gray', ls=':', lw=0.3, alpha=0.3)
+
+    ax.set_xlabel('Time (s)', fontsize=14)
+    ax.set_ylabel('[DA]_e (uM)', fontsize=14)
+    ax.set_title('Cocaine Effect on DA Clearance (Burst: 5 at 20 Hz)', fontsize=16,
+                 fontweight='bold', color='#1a237e')
+    ax.legend(fontsize=12)
+    ax.set_ylim(bottom=0)
+
+    plt.tight_layout()
+    fname = 'fig_cocaine.png'
+    fig.savefig(os.path.join(save_dir, fname), dpi=150, bbox_inches='tight')
+    plt.close(fig)
+    return fname
+
+
+def plot_frequency_response(params, save_dir):
+    """10 pulses at 1, 5, 10, 20, 40, 60 Hz — peak DA_e vs frequency.
+
+    Dorsal (Vmax=4) and ventral (Vmax=2).
+    """
+    freqs = [1, 5, 10, 20, 40, 60]
+
+    peaks_dorsal = []
+    peaks_ventral = []
+    p_ventral = params.copy()
+    p_ventral['Vmax'] = 2.0
+
+    for freq in freqs:
+        n_pulses = 10
+        isi = 1.0 / freq
+        spikes = np.arange(0.1, 0.1 + n_pulses * isi, isi)[:n_pulses]
+        t_end = spikes[-1] + 1.0
+
+        t_d, y_d = simulate_biology(spikes, params, t_end)
+        peaks_dorsal.append(np.max(y_d[2]))
+
+        t_v, y_v = simulate_biology(spikes, p_ventral, t_end)
+        peaks_ventral.append(np.max(y_v[2]))
+
+    fig, ax = plt.subplots(figsize=(10, 6))
+    ax.plot(freqs, peaks_dorsal, 'o-', color='#1565c0', lw=2.5, ms=8,
+            label=f'Dorsal (Vmax = {params["Vmax"]} uM/s)')
+    ax.plot(freqs, peaks_ventral, 's--', color='#c62828', lw=2.5, ms=8,
+            label='Ventral (Vmax = 2 uM/s)')
+    ax.set_xlabel('Stimulation Frequency (Hz)', fontsize=14)
+    ax.set_ylabel('Peak [DA]_e (uM)', fontsize=14)
+    ax.set_title('Frequency-Response Curve (10 Pulses)', fontsize=16,
+                 fontweight='bold', color='#1a237e')
+    ax.legend(fontsize=12)
+    ax.set_ylim(bottom=0)
+
+    plt.tight_layout()
+    fname = 'fig_frequency_response.png'
+    fig.savefig(os.path.join(save_dir, fname), dpi=150, bbox_inches='tight')
+    plt.close(fig)
+    return fname
+
+
+def plot_ca_dependence(params, save_dir):
+    """Scale dCa by 0.25-2x, plot DA released on first pulse vs scale factor."""
+    scales = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0]
+    releases = []
+
+    for s in scales:
+        p_mod = params.copy()
+        p_mod['dCa'] = params['dCa'] * s
+        spikes = np.array([0.1])
+        t, y = simulate_biology(spikes, p_mod, t_end=0.5)
+        releases.append(np.max(y[2]))
+
+    fig, ax = plt.subplots(figsize=(10, 6))
+    ax.plot(scales, releases, 'o-', color='#1565c0', lw=2.5, ms=10)
+    ax.set_xlabel('dCa Scale Factor', fontsize=14)
+    ax.set_ylabel('Peak [DA]_e on First Pulse (uM)', fontsize=14)
+    ax.set_title('Calcium Dependence of Release', fontsize=16,
+                 fontweight='bold', color='#1a237e')
+    ax.axvline(1.0, color='gray', ls=':', lw=1.5, alpha=0.5, label='Baseline (1x)')
+    ax.legend(fontsize=12)
+    ax.set_ylim(bottom=0)
+
+    for s, r in zip(scales, releases):
+        ax.annotate(f'{r:.3f}', (s, r), textcoords='offset points',
+                    xytext=(0, 12), ha='center', fontsize=10)
+
+    plt.tight_layout()
+    fname = 'fig_ca_dependence.png'
     fig.savefig(os.path.join(save_dir, fname), dpi=150, bbox_inches='tight')
     plt.close(fig)
     return fname
@@ -893,7 +1144,7 @@ def main():
     print(f'  {"Model":<22s} {"R2":>8s} {"RMSE":>8s} {"AICc":>12s}  Parameters')
     print(f'  {"-"*80}')
     for name, m in models.items():
-        aicc = f"{m['aicc']:.1f}" if np.isfinite(m['aicc']) else "undef"
+        aicc = f"{m['aicc']:.1f}" if np.isfinite(m['aicc']) else "undefined (n-k-1=0)"
         pstr = ', '.join([f'{pn}={v:.3g}+/-{e:.2g}'
                           for pn, v, e in zip(m['param_names'], m['popt'], m['perr'])])
         print(f'  {m["label"]:<22s} {m["r2"]:8.4f} {m["rmse"]:8.4f} {aicc:>12s}  {pstr}')
@@ -974,6 +1225,30 @@ def main():
 
     fname = plot_sensitivity(PARAMS, OUT_DIR)
     print(f'  Sensitivity figure: {fname}')
+
+    # =====================================================
+    # NEW FIGURES (v2.1)
+    # =====================================================
+    print(f'\n{"=" * 70}')
+    print('  NEW FIGURES')
+    print(f'{"=" * 70}')
+
+    # SWV prediction bar chart
+    if 'langmuir' in models:
+        fname = plot_swv_prediction(PARAMS, models['langmuir']['popt'], OUT_DIR)
+        print(f'  SWV prediction: {fname}')
+
+    # Cocaine effect
+    fname = plot_cocaine(PARAMS, OUT_DIR)
+    print(f'  Cocaine effect: {fname}')
+
+    # Frequency response
+    fname = plot_frequency_response(PARAMS, OUT_DIR)
+    print(f'  Frequency response: {fname}')
+
+    # Ca dependence
+    fname = plot_ca_dependence(PARAMS, OUT_DIR)
+    print(f'  Ca dependence: {fname}')
 
     # =====================================================
     # PARAMETER SUMMARY TABLE
